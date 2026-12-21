@@ -24,6 +24,7 @@ from app.crm import CrmConflict, CrmError, CrmUnreachable
 from app.crm_brains import DESPACHO_SUPERADO
 from app.formato import a_whatsapp
 from app.hostility import ALERT as HOSTILITY_ALERT, hostile_streak
+from app.urgencia import es_urgencia, mensaje_urgencia
 from app.candados import (
     MANIPULACION_ALERT,
     afirma_agendado,
@@ -521,6 +522,17 @@ async def _responder(
     referral = next((m.referral_headline for m in inbound if m.referral_headline), None)
     offered = await ctx.store.get_offered_slots(conv.id)
     profile = await resolve_profile(ctx)
+    # vocero-crm fork 104 (F4-02) — Freno clínico: una urgencia de salud no
+    # pasa por el modelo. Mensaje fijo + una persona (app/urgencia.py).
+    if profile.clinical:
+        if turno.releer:
+            ultimo = await ctx.store.recent_messages(conv.id, 1)
+            texto_lead = ultimo[-1].content if ultimo and ultimo[-1].role == "user" else ""
+        else:
+            texto_lead = user_text
+        if es_urgencia(texto_lead):
+            await _atender_urgencia(ctx, conv, crm_conv_id, profile, turno, escribiendo)
+            return
     # 034 — Con «agendar» apagada en el CRM, el turno se porta como contra un
     # CRM sin agenda: no se le enseñan las herramientas y el prompt dice que
     # por aquí no se agenda.
@@ -1221,6 +1233,30 @@ async def _send_estado(ctx: AppContext, conv_id: int, crm_conv_id: str, text: st
         pending_id,
     )
     return "encolado"
+
+
+async def _atender_urgencia(
+    ctx: AppContext,
+    conv: Any,
+    crm_conv_id: str,
+    profile: Any,
+    turno: _Turno,
+    escribiendo: _Escribiendo,
+) -> None:
+    """vocero-crm fork 104 — el mensaje fijo de urgencia y el traspaso."""
+    logger.warning("turno %s: urgencia de salud — mensaje fijo y traspaso a una persona", crm_conv_id)
+    texto = a_whatsapp(mensaje_urgencia(profile.urgency_phone))
+    await escribiendo.parar()
+    estado = await _send_estado(ctx, conv.id, crm_conv_id, texto)
+    if estado == "superado":
+        # El paciente escribió otra vez: el despacho siguiente trae todo y
+        # vuelve a pasar por aquí. Nada de contestar dos veces.
+        return
+    if estado == "enviado":
+        await ctx.store.add_message(conv.id, "assistant", texto)
+    # Con o sin envío, la urgencia la atiende una persona.
+    await _safe_handoff(ctx, crm_conv_id, "urgencia", turno)
+    await ctx.store.update_conversation(conv.id, greeted=True, phase="cerrada", followup_due_at=None)
 
 
 async def _safe_handoff(

@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import json
+from app.urgencia import FRENO_CLINICO
 from app.profile import BusinessProfile
 from app.state import Conversation, OfferedSlot
 from app.tools import (
@@ -697,6 +698,9 @@ def build_system_prompt(
 
     return (
         _chassis(profile, canal or ((context or {}).get("contact") or {}).get("channel"))
+        # vocero-crm fork 104 — el freno clínico va con los NUNCA del chasis,
+        # antes del perfil: las instrucciones del negocio no lo anulan.
+        + (FRENO_CLINICO if profile.clinical else "")
         + "\n\n"
         + _business_block(profile)
         + "\n"
