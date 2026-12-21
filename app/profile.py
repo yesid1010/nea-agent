@@ -59,6 +59,10 @@ class BusinessProfile:
     # brief local): Nea usa `LLM_MODEL`.
     llm_path: str | None = None
     llm_model: str | None = None
+    # vocero-crm fork 102 (agenda multiprofesional) — los servicios que se
+    # agendan, del bloque `agenda.services` del perfil: `{id, name,
+    # durationMinutes}`. Vacía con un CRM que no lo manda: nada cambia.
+    servicios: list[dict[str, Any]] = field(default_factory=list)
 
     def permite(self, clave: str) -> bool:
         """¿Está encendida esta herramienta? `escalar` siempre lo está: es la
@@ -95,7 +99,25 @@ def profile_from_payload(payload: dict[str, Any], default_name: str) -> Business
         role=str(prof.get("role") or "calificador"),
         tools=_herramientas(prof.get("tools")),
         **_ia(payload.get("llm")),
+        servicios=_servicios(payload.get("agenda")),
     )
+
+
+def _servicios(agenda: Any) -> list[dict[str, Any]]:
+    """`agenda.services` del perfil (vocero-crm fork 102), tolerante: solo
+    entradas con `id` y `name` de texto. Cualquier otra forma ⇒ lista vacía."""
+    crudos = agenda.get("services") if isinstance(agenda, dict) else None
+    if not isinstance(crudos, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for s in crudos:
+        if not isinstance(s, dict):
+            continue
+        id_, name = s.get("id"), s.get("name")
+        if isinstance(id_, str) and id_ and isinstance(name, str) and name.strip():
+            dur = s.get("durationMinutes")
+            out.append({"id": id_, "name": name.strip(), "durationMinutes": dur if isinstance(dur, int) else None})
+    return out
 
 
 def _ia(valor: Any) -> dict[str, str | None]:

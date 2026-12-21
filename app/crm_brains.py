@@ -479,8 +479,13 @@ class BrainsCrmClient(CrmClient):
         per_day: int | None = None,
         days: int | None = None,
         agenda_id: str | None = None,
+        servicio_id: str | None = None,
     ) -> dict[str, Any]:
         """Huecos + `query` (hasta dónde llega lo consultado), sin recortar.
+
+        `servicio_id` no viaja: en Vocero Cloud cada agenda ya es un servicio
+        o un profesional. Se acepta para que el turno llame igual a los dos
+        clientes.
 
         `agenda_id` (vocero-cloud 233): los de UN profesional de
         `booking.agendas`. Sin él, los de todos, cada instante una vez.
