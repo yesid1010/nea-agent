@@ -125,6 +125,40 @@ def _booking_conflict(response: httpx.Response) -> CrmConflict:
     return CrmConflict(code, payload)
 
 
+class ServicioRequerido(CrmError):
+    """Vocero con agenda multiprofesional (fork 102) necesita saber el
+    servicio y no tiene uno por defecto: 422 `service_required`. `servicios`
+    es la lista que manda el CRM (`{id, name, durationMinutes}`), para que el
+    modelo le pregunte al lead qué necesita."""
+
+    def __init__(self, servicios: list[dict[str, Any]]):
+        super().__init__("service_required")
+        self.servicios = servicios
+
+
+def _codigo(response: httpx.Response) -> str | None:
+    try:
+        error = response.json().get("error")
+    except (ValueError, AttributeError):  # cuerpo no JSON o no objeto
+        return None
+    code = error.get("code") if isinstance(error, dict) else None
+    return code if isinstance(code, str) else None
+
+
+def _servicios_del_422(response: httpx.Response) -> list[dict[str, Any]]:
+    try:
+        crudos = response.json().get("services")
+    except (ValueError, AttributeError):  # cuerpo no JSON o no objeto
+        return []
+    if not isinstance(crudos, list):
+        return []
+    return [
+        {"id": s["id"], "name": s["name"]}
+        for s in crudos
+        if isinstance(s, dict) and isinstance(s.get("id"), str) and isinstance(s.get("name"), str)
+    ]
+
+
 def _agenda_apagada(response: httpx.Response) -> bool:
     """¿Este 404 es el de la bandera `AGENDA` apagada?
 
@@ -341,10 +375,15 @@ class CrmClient:
         per_day: int | None = None,
         days: int | None = None,
         agenda_id: str | None = None,
+        servicio_id: str | None = None,
     ) -> dict[str, Any]:
         """Huecos + `query`: hasta dónde llega lo consultado.
 
-        `agenda_id` no viaja: el CRM raíz tiene una sola agenda.
+        `agenda_id` (el profesional) y `servicio_id` viajan como `agendaId` y
+        `serviceId`: los entiende un Vocero con agenda multiprofesional (fork
+        102, `AGENDA_PRO`). Un Vocero de una sola agenda los ignora, así que
+        mandarlos nunca rompe nada. La oferta queda registrada con ellos: al
+        reservar no hay que repetirlos.
 
         `query` es None contra un CRM que todavía no la manda; quien consume
         tiene que tratar entonces la lista como parcial. `date` lo ignora un
@@ -358,8 +397,16 @@ class CrmClient:
             params["days"] = days
         if date:
             params["date"] = date
+        if agenda_id:
+            params["agendaId"] = agenda_id
+        if servicio_id:
+            params["serviceId"] = servicio_id
         resp = await self._request("GET", "/api/bot/availability", params=params)
         _404_de_agenda(resp, "availability")
+        if resp.status_code == 422 and _codigo(resp) == "service_required":
+            # Agenda multiprofesional sin servicio por defecto: hay que
+            # preguntarle al lead qué necesita. Trae la lista de servicios.
+            raise ServicioRequerido(_servicios_del_422(resp))
         if resp.status_code != 200:
             raise CrmError(f"availability devolvió {resp.status_code}")
         data = resp.json()

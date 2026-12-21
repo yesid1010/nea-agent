@@ -24,6 +24,7 @@ from app.crm import (
     AgendaUnavailable,
     CrmConflict,
     CrmError,
+    ServicioRequerido,
     SlotNotOffered,
     SlotTaken,
 )
@@ -95,6 +96,17 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "servicio": {
+                        "type": "string",
+                        "description": (
+                            "Opcional, solo si el negocio lista SERVICIOS que "
+                            "se agendan (en su conocimiento): el que pidió el "
+                            "lead, con su nombre («limpieza», «endodoncia»). "
+                            "Cada servicio dura distinto: pregúntalo antes de "
+                            "ofrecer horas. Sin él se agenda el servicio por "
+                            "defecto del negocio."
+                        ),
+                    },
                     "profesional": {
                         "type": "string",
                         "description": (
@@ -616,6 +628,13 @@ def _sin_acentos(texto: str) -> str:
     )
 
 
+def resolver_servicio(valor: Any, servicios: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """El servicio que pidió el modelo, por id o por nombre («limpieza»,
+    «Endodoncia»), sin acentos ni mayúsculas. Ambiguo o desconocido ⇒ None.
+    Misma regla que `resolver_profesional`: nunca adivinar."""
+    return resolver_profesional(valor, servicios)  # type: ignore[arg-type]
+
+
 def resolver_profesional(valor: Any, profesionales: list[dict[str, str]]) -> dict[str, str] | None:
     """El profesional que pidió el modelo, por id o por nombre («Dra. Pérez», «perez»)."""
     if not isinstance(valor, str) or not valor.strip():
@@ -1007,6 +1026,15 @@ class ToolRuntime:
                 "error": "fecha_invalida",
                 "detalle": "fecha va como AAAA-MM-DD (p. ej. 2026-09-17); vuelve a llamar",
             }
+        servicios = self._profile.servicios
+        servicio = resolver_servicio(args.get("servicio"), servicios) if servicios else None
+        if args.get("servicio") and servicios and servicio is None:
+            return {
+                "ok": False,
+                "error": "servicio_desconocido",
+                "detalle": "usa el nombre de uno de estos servicios; si el lead no sabe cuál, pregúntale qué necesita",
+                "servicios": [{"nombre": x["name"], "duracion_min": x.get("durationMinutes")} for x in servicios],
+            }
         profesional = resolver_profesional(args.get("profesional"), self.profesionales)
         if args.get("profesional") and self.profesionales and profesional is None:
             return {
@@ -1038,9 +1066,19 @@ class ToolRuntime:
                 per_day=OFFER_PER_DAY,
                 days=OFFER_DAYS,
                 **({"agenda_id": profesional["id"]} if profesional else {}),
+                **({"servicio_id": servicio["id"]} if servicio else {}),
             )
         except AgendaUnavailable:
             return self._sin_agenda()
+        except ServicioRequerido as exc:
+            # El negocio necesita saber el servicio y no tiene uno por
+            # defecto: se pregunta, no se adivina.
+            return {
+                "ok": False,
+                "error": "falta_servicio",
+                "detalle": "pregúntale al lead qué servicio necesita y vuelve a llamar con servicio",
+                "servicios": [{"nombre": x["name"]} for x in (exc.servicios or servicios)],
+            }
         query = consulta.get("query") if isinstance(consulta.get("query"), dict) else None
         if fecha:
             return await self._huecos_del_dia(fecha, consulta["slots"], query)
