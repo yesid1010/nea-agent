@@ -197,7 +197,9 @@ def _404_de_agenda(response: httpx.Response, que: str) -> None:
 # libres ("pidió humano", "duda técnica") — aquí se normalizan SIEMPRE:
 # certificación 002 cazó en vivo que un reason fuera de catálogo era 422 y el
 # handoff se perdía con la IA aún activa.
-HANDOFF_REASONS = frozenset({"cliente", "modelo", "error", "ventana", "hostilidad"})
+# vocero-crm fork 104 — «urgencia»: el paciente describió una urgencia de salud.
+# Un CRM que no la conoce la guarda como «modelo» (su catálogo cae a eso).
+HANDOFF_REASONS = frozenset({"cliente", "modelo", "error", "ventana", "hostilidad", "urgencia"})
 
 
 def canonical_handoff_reason(reason: str | None) -> str:
@@ -210,6 +212,8 @@ def canonical_handoff_reason(reason: str | None) -> str:
         return "cliente"
     if "error" in r:
         return "error"
+    if "urgen" in r:
+        return "urgencia"
     return "modelo"
 
 

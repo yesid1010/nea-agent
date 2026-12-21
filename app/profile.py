@@ -63,6 +63,11 @@ class BusinessProfile:
     # agendan, del bloque `agenda.services` del perfil: `{id, name,
     # durationMinutes}`. Vacía con un CRM que no lo manda: nada cambia.
     servicios: list[dict[str, Any]] = field(default_factory=list)
+    # vocero-crm fork 104 (F4-02) — rol clínico (odontología): no diagnostica
+    # ni receta, y una urgencia sale con mensaje fijo + handoff `urgencia`.
+    # Un CRM que no lo manda ⇒ False: nada cambia.
+    clinical: bool = False
+    urgency_phone: str | None = None
 
     def permite(self, clave: str) -> bool:
         """¿Está encendida esta herramienta? `escalar` siempre lo está: es la
@@ -100,6 +105,8 @@ def profile_from_payload(payload: dict[str, Any], default_name: str) -> Business
         tools=_herramientas(prof.get("tools")),
         **_ia(payload.get("llm")),
         servicios=_servicios(payload.get("agenda")),
+        clinical=prof.get("clinical") is True,
+        urgency_phone=(str(prof.get("urgencyPhone")).strip() or None) if isinstance(prof.get("urgencyPhone"), str) else None,
     )
 
 
